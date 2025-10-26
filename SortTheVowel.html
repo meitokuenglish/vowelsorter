@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arrange the Words!</title>
+    
+    <!--
+      FIX: Corrected the Tailwind CDN URL from "cdntailwindcss.com" to "cdn.tailwindcss.com"
+    -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for better mobile drag experience and aesthetics */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+            /* Allow vertical scrolling on touch devices, but prevent horizontal */
+            touch-action: pan-y; 
+        }
+        .card {
+            cursor: grab;
+            transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out, background-color 0.15s;
+            user-select: none;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+        .card:active {
+            cursor: grabbing;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+            transform: scale(1.05);
+        }
+        .drop-zone {
+            min-height: 10rem;
+            transition: background-color 0.2s;
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.05);
+        }
+        .drop-zone.drag-over {
+            background-color: #e0f2fe; /* light blue hint */
+            border: 2px dashed #0c4a6e;
+        }
+        /* Feedback Animations */
+        .correct-blink { animation: correct-flash 0.5s 2; }
+        @keyframes correct-flash {
+            0% { background-color: #d1fae5; } 
+            50% { background-color: #f7f9fb; } 
+            100% { background-color: #d1fae5; } 
+        }
+        .incorrect-shake { animation: incorrect-shake 0.4s 2; }
+        @keyframes incorrect-shake {
+            0% { transform: translateX(0); }
+            25% { transform: translateX(-5px); background-color: #fee2e2; } 
+            50% { transform: translateX(5px); background-color: #f7f9fb; } 
+            75% { transform: translateX(-5px); background-color: #fee2e2; } 
+            100% { transform: translateX(0); }
+        }
+        /* Specificity for touch-dragged item */
+        .touch-dragging {
+            position: absolute;
+            z-index: 1000;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.3);
+            transform: scale(1.1);
+            opacity: 0.8;
+            /* Ensure dragged card doesn't block touch events on elements below */
+            pointer-events: none; 
+        }
+        /* Mobile specific adjustments */
+        @media (max-width: 768px) {
+            .category-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <div class="max-w-7xl mx-auto">
+        <h1 class="text-3xl font-extrabold text-indigo-800 mb-2">Arrange the Words!</h1>
+        <p class="text-lg text-gray-600 mb-6">Drag each word card into the box that matches its main vowel sound.</p>
+
+        <!-- Card List -->
+        <div id="card-list-container" class="drop-zone mb-8 bg-white p-4 rounded-xl shadow-lg border-4 border-yellow-500">
+            <h2 class="text-xl font-bold text-yellow-700 mb-3 text-center">Words to Sort (Drag Me!)</h2>
+            <div id="card-list" class="words-container flex flex-wrap gap-2 justify-center">
+                <!-- Cards will be injected here by JavaScript -->
+            </div>
+        </div>
+        
+        <!-- Results container -->
+        <div id="results" class="mb-4"></div>
+
+        <!-- Centered Check Button -->
+        <div class="flex justify-center mb-6">
+            <button id="check-button" class="w-full sm:w-auto px-6 py-3 bg-green-600 text-white text-lg font-bold rounded-xl hover:bg-green-700 transition duration-200 shadow-xl">
+                Check My Answers
+            </button>
+        </div>
+
+        <!-- Category Grid -->
+        <div id="categories-container" class="category-grid grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            <!-- Boxes will be injected here by JavaScript -->
+        </div>
+
+        <!-- ADDED: Second "Check My Answers" button, centered -->
+        <div class="flex justify-center mt-8">
+            <button id="check-button-bottom" class="w-full sm:w-auto px-6 py-3 bg-green-600 text-white text-lg font-bold rounded-xl hover:bg-green-700 transition duration-200 shadow-xl">
+                Check My Answers
+            </button>
+        </div>
+
+    </div>
+
+    <!-- MODAL POP-UP (Added) -->
+    <div id="results-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50 transition-opacity duration-300 hidden">
+        <div class="bg-white rounded-2xl shadow-2xl overflow-hidden w-full max-w-md mx-auto transform transition-all duration-300 scale-95 opacity-0" id="modal-content">
+            <div class="p-6">
+                <h3 class="text-2xl font-bold text-center text-indigo-800 mb-4">Results!</h3>
+                <p id="modal-text" class="text-lg text-center text-gray-700 mb-6">You got 0 / 0 correct.</p>
+                <button id="modal-close-button" class="w-full px-4 py-3 bg-indigo-600 text-white text-lg font-semibold rounded-lg hover:bg-indigo-700 transition duration-200 shadow-md focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50">
+                    OK
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- SCRIPT MOVED TO BOTTOM OF BODY FOR STABILITY -->
+    <script>
+        // Data structure containing the categories and the correct words for sorting
+        const categories = [
+            { id: 1, sound: "SHORT A /æ/", rep: "MAN", correct: ["CAT", "TRAP", "FLANK", "CLAD", "BANK", "PLAID"] },
+            { id: 2, sound: "SHORT E /ɛ/", rep: "PEN", correct: ["RED", "BED", "FLECK", "WENT"] },
+            { id: 3, sound: "SHORT I /ɪ/", rep: "PIN", correct: ["FILCH", "DINT", "BUILD", "WHIM"] },
+            { id: 4, sound: "SHORT O /ɒ/", rep: "POT", correct: ["FOG", "GLOB", "DROSS", "COD"] },
+            { id: 5, sound: "SHORT U /ʌ/", rep: "SUN", correct: ["FUN", "MUD", "SCUD", "LUCK", "RUNG"] },
+            { id: 6, sound: "LONG A /eɪ/", rep: "MAKE (A_E)", correct: ["RAIN", "PLAY", "WEIGH", "GREY"] },
+            { id: 7, sound: "LONG E /iː/", rep: "HERE (E_E)", correct: ["TEAM", "CHEAP", "WEAL", "MIEN"] },
+            { id: 8, sound: "LONG I /aɪ/", rep: "BIKE (I_E)", correct: ["LIE", "CRY", "DRIVE", "HIGH"] },
+            { id: 9, sound: "LONG O /oʊ/", rep: "HOME (O_E)", correct: ["BOAT", "SNOW", "GROAN", "KNOLL", "CHOSE"] },
+            { id: 10, sound: "LONG U /uː/ /juː/", rep: "CUTE (U_E)", correct: ["BLUE", "NEW", "CREW", "SNOOT"] },
+            { id: 11, sound: "AR /ɑːr/", rep: "CAR", correct: ["STAR", "SHARD", "BARQUE", "FARM"] },
+            { id: 12, sound: "ER/IR/UR /ɜːr/", rep: "BIRD", correct: ["HER", "FUR", "MYRRH", "CURT"] },
+            { id: 13, sound: "OI /ɔɪ/", rep: "COIN", correct: ["BOY", "NOISE", "TOIL"] },
+            { id: 14, sound: "OU /aʊ/", rep: "OUT", correct: ["TOWN", "FOUL", "COUCH"] }
+        ];
+
+        // Combine all words, add extras, filter duplicates, and shuffle
+        let allWords = categories.flatMap(cat => cat.correct);
+        // Ensure all 30 words are unique
+        allWords = Array.from(new Set(allWords)).sort(() => Math.random() - 0.5);
+
+        // --- GLOBAL STATE VARIABLES ---
+        let draggedItem = null;
+        let currentDropTarget = null;
+        
+        // Touch-specific state
+        let touchTargetCard = null;
+        let initialX, initialY, offsetX, offsetY;
+
+        // Modal Elements
+        const modal = document.getElementById('results-modal');
+        const modalContent = document.getElementById('modal-content');
+        const modalText = document.getElementById('modal-text');
+        const modalCloseButton = document.getElementById('modal-close-button');
+
+
+        /**
+         * Auto-scroll function
+         * @param {number} y - The clientY coordinate of the cursor or finger.
+         */
+        function autoScroll(y) {
+            const scrollZone = 80; // 80px from top or bottom
+            const viewportHeight = window.innerHeight;
+
+            if (y < scrollZone) {
+                // Scroll Up
+                window.scrollBy(0, -10); // Scroll 10px up
+            } else if (y > viewportHeight - scrollZone) {
+                // Scroll Down
+                window.scrollBy(0, 10); // Scroll 10px down
+            }
+        }
+        
+        function createCard(word) {
+            const card = document.createElement('div');
+            card.draggable = true;
+            card.textContent = word;
+            card.id = `card-${word}`;
+            card.dataset.word = word;
+            card.className = 'card bg-yellow-400 text-gray-900 font-semibold p-2 rounded-xl text-center text-sm shadow-md';
+            
+            // Desktop Drag Handlers
+            card.addEventListener('dragstart', handleDragStart);
+            card.addEventListener('dragend', handleDragEnd); 
+            
+            // Touch Handlers for iPad/Mobile
+            card.addEventListener('touchstart', handleTouchStart, { passive: false });
+            card.addEventListener('touchmove', handleTouchMove, { passive: false });
+            card.addEventListener('touchend', handleTouchEnd);
+            
+            return card;
+        }
+
+        /* --- DESKTOP DRAG & DROP LOGIC --- */
+
+        function handleDragStart(e) {
+            draggedItem = e.target;
+            e.dataTransfer.setData('text/plain', e.target.dataset.word);
+            setTimeout(() => {
+                if(draggedItem) { 
+                    draggedItem.classList.add('opacity-50');
+                }
+            }, 0);
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault(); 
+            
+            // Auto-scroll logic
+            autoScroll(e.clientY);
+
+            const dropZoneElement = e.currentTarget.closest('.drop-zone');
+            if (currentDropTarget && currentDropTarget !== dropZoneElement) {
+                currentDropTarget.classList.remove('drag-over');
+            }
+            if (dropZoneElement) {
+                dropZoneElement.classList.add('drag-over');
+                currentDropTarget = dropZoneElement;
+            }
+        }
+
+        function handleDragLeave(e) {
+            const dropZoneElement = e.currentTarget.closest('.drop-zone');
+             if (dropZoneElement) {
+                dropZoneElement.classList.remove('drag-over');
+            }
+        }
+
+        function handleDragEnd(e) {
+            // This event fires *after* drop, so it's the right place for cleanup
+            if (draggedItem) {
+                draggedItem.classList.remove('opacity-50');
+            }
+            draggedItem = null;
+            currentDropTarget = null;
+            // Clear all drag-over states just in case
+            document.querySelectorAll('.drop-zone.drag-over').forEach(zone => {
+                zone.classList.remove('drag-over');
+            });
+        }
+
+
+        function handleDrop(e) {
+            e.preventDefault();
+            
+            const dropZoneElement = e.currentTarget; 
+            dropZoneElement.classList.remove('drag-over');
+
+            if (!draggedItem) {
+                // This can happen if the drag originated from outside the window
+                return;
+            }
+            
+            const itemDropped = draggedItem; // Create local reference
+            const wordsContainer = dropZoneElement.querySelector('.words-container');
+
+            if (!wordsContainer) {
+                 console.error("Drop container not found within drop zone element.");
+            } else {
+                // Move item
+                wordsContainer.appendChild(itemDropped);
+
+                // Apply styling based on *which* zone it was dropped in
+                if (dropZoneElement.id === 'card-list-container') {
+                    // Dropped in the top list: make it YELLOW
+                    itemDropped.classList.add('bg-yellow-400');
+                    itemDropped.classList.remove('bg-gray-100', 'text-gray-800', 'bg-red-200', 'bg-green-200'); // Clean up feedback colors
+                } else {
+                    // Dropped in a category box: make it GRAY
+                    itemDropped.classList.remove('bg-yellow-400');
+                    itemDropped.classList.add('bg-gray-100', 'text-gray-800');
+                    itemDropped.classList.remove('bg-red-200', 'bg-green-200'); // Clean up feedback colors
+                }
+            }
+        }
+
+        /* --- TOUCH DRAG & DROP LOGIC --- */
+
+        function handleTouchStart(e) {
+            // Prevent default screen scroll behavior when dragging a card
+            e.preventDefault(); 
+            
+            touchTargetCard = e.target;
+            
+            // Get the first touch point
+            const touch = e.touches[0];
+            
+            // Calculate offset from the top-left corner of the card
+            const rect = touchTargetCard.getBoundingClientRect();
+            const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
+            const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+
+            offsetX = touch.pageX - (rect.left + scrollLeft);
+            offsetY = touch.pageY - (rect.top + scrollTop);
+            
+            // Save initial position to calculate movement
+            initialX = touch.pageX - offsetX;
+            initialY = touch.pageY - offsetY;
+
+            // Apply dragging styles
+            touchTargetCard.classList.add('touch-dragging');
+            touchTargetCard.style.width = `${rect.width}px`; // Fix width
+            touchTargetCard.style.position = 'absolute';
+            touchTargetCard.style.left = `${initialX}px`;
+            touchTargetCard.style.top = `${initialY}px`;
+        }
+
+        function handleTouchMove(e) {
+            if (!touchTargetCard) return;
+
+            // Prevent screen scroll while dragging
+            e.preventDefault(); 
+
+            const touch = e.touches[0];
+            
+            // Calculate new position
+            const newX = touch.pageX - offsetX;
+            const newY = touch.pageY - offsetY;
+            
+            // Update card position to follow finger
+            touchTargetCard.style.left = `${newX}px`;
+            touchTargetCard.style.top = `${newY}px`;
+
+            // Auto-scroll logic
+            autoScroll(touch.clientY);
+
+            // --- Hit detection for drop zones ---
+            // Hide the card momentarily to check what's underneath
+            touchTargetCard.style.display = 'none';
+            const elementUnderFinger = document.elementFromPoint(touch.clientX, touch.clientY);
+            touchTargetCard.style.display = ''; // Show it again
+
+            if (elementUnderFinger) {
+                const dropZoneElement = elementUnderFinger.closest('.drop-zone');
+
+                if (currentDropTarget && currentDropTarget !== dropZoneElement) {
+                    // We've moved off a previous target
+                    currentDropTarget.classList.remove('drag-over');
+                }
+                
+                if (dropZoneElement) {
+                    // We are over a new target
+                    dropZoneElement.classList.add('drag-over');
+                    currentDropTarget = dropZoneElement;
+                } else {
+                    // We are not over any target
+                    currentDropTarget = null;
+                }
+            }
+        }
+
+        function handleTouchEnd(e) {
+            if (!touchTargetCard) return;
+            
+            let targetContainer = null;
+            let droppedOnList = false; // Flag for styling
+
+            if (currentDropTarget) {
+                // If we were over a drop-zone, find its-container
+                targetContainer = currentDropTarget.querySelector('.words-container');
+                currentDropTarget.classList.remove('drag-over');
+                
+                if (currentDropTarget.id === 'card-list-container') {
+                    droppedOnList = true;
+                }
+            }
+
+            if (targetContainer) {
+                // Successful drop
+                targetContainer.appendChild(touchTargetCard);
+                touchTargetCard.classList.remove('touch-dragging');
+
+                if (droppedOnList) {
+                    // Dropped in the top list: make it YELLOW
+                    touchTargetCard.classList.add('bg-yellow-400');
+                    touchTargetCard.classList.remove('bg-gray-100', 'text-gray-800', 'bg-red-200', 'bg-green-200'); // Clean up feedback colors
+                } else {
+                    // Dropped in a category box: make it GRAY
+                    touchTargetCard.classList.remove('bg-yellow-400');
+                    touchTargetCard.classList.add('bg-gray-100', 'text-gray-800'); 
+                    touchTargetCard.classList.remove('bg-red-200', 'bg-green-200'); // Clean up feedback colors
+                }
+            } else {
+                // Card dropped outside a drop zone, return it
+                const cardList = document.getElementById('card-list');
+                cardList.appendChild(touchTargetCard);
+                touchTargetCard.classList.remove('touch-dragging', 'bg-gray-100', 'text-gray-800', 'bg-red-200', 'bg-green-200');
+                touchTargetCard.classList.add('bg-yellow-400');
+            }
+
+            // Reset all styling and state
+            touchTargetCard.style.position = 'static';
+            touchTargetCard.style.left = '';
+            touchTargetCard.style.top = '';
+            touchTargetCard.style.width = '';
+            
+            touchTargetCard = null;
+            currentDropTarget = null;
+        }
+
+
+        /* --- ANSWER CHECKING LOGIC --- */
+
+        function checkAnswers() {
+            let correctCount = 0;
+            let totalCount = allWords.length;
+            
+            // Clear previous results text
+            const results = document.getElementById('results');
+            results.textContent = '';
+            results.className = ''; // Clear classes to remove shadow
+
+            allWords.forEach(word => {
+                const card = document.getElementById(`card-${word}`);
+                const parentContainer = card.parentElement;
+                
+                // Reset visual feedback (remove previous colors, ensure base is gray for placed, yellow for unplaced)
+                card.classList.remove('correct-blink', 'incorrect-shake', 'bg-red-200', 'bg-green-200');
+                
+                if (parentContainer && parentContainer.dataset.categoryId) {
+                    // Card is in a category box, set base color to gray
+                    card.classList.add('bg-gray-100');
+                    card.classList.remove('bg-yellow-400');
+                } else {
+                    // Card is in the words-to-sort list, set base color to yellow
+                    card.classList.add('bg-yellow-400');
+                    card.classList.remove('bg-gray-100');
+                }
+
+
+                if (!parentContainer || !parentContainer.dataset.categoryId) {
+                    // Card is still in the card-list
+                    card.classList.add('incorrect-shake', 'bg-red-200');
+                    // ADDED: setTimeout to revert color for unplaced cards
+                    setTimeout(() => {
+                        card.classList.remove('incorrect-shake', 'bg-red-200');
+                    }, 1000); // Reverts to yellow after 1 second
+                    return;
+                }
+
+                // Card is in a category box, let's check it
+                const placedCategoryId = parseInt(parentContainer.dataset.categoryId);
+                const correctCategory = categories.find(cat => cat.correct.includes(word));
+
+                if (correctCategory && correctCategory.id === placedCategoryId) {
+                    // Correct Placement
+                    card.classList.add('correct-blink', 'bg-green-200');
+                    card.classList.remove('bg-gray-100'); // Remove gray if correct
+                    correctCount++;
+                } else {
+                    // Incorrect Placement
+                    card.classList.add('incorrect-shake', 'bg-red-200');
+                    card.classList.remove('bg-gray-100'); // Remove gray if incorrect
+                    // No setTimeout here, so it stays red
+                }
+            });
+
+            // --- DISPLAY RESULTS (BOTH INLINE AND MODAL) ---
+
+            // 1. Display inline results text
+            // UPDATED: Split into two divs, with color overrides
+            results.innerHTML = `
+                <div class="text-indigo-800">Results: ${correctCount} / ${totalCount} correct.</div>
+                <div class="text-black">Review the cards that shook <span class="text-red-600 font-bold">red!</span></div>
+            `;
+            // UPDATED: Removed default text color, kept size/font/shadow
+            results.className = 'font-bold text-lg mt-4 text-center drop-shadow-md';
+            
+            // 2. Display Modal
+            modalText.textContent = `You got ${correctCount} / ${totalCount} correct!`;
+            modal.classList.remove('hidden');
+            // Add transition classes for animation
+            setTimeout(() => {
+                modal.classList.add('opacity-100');
+                modalContent.classList.add('scale-100', 'opacity-100');
+                modalContent.classList.remove('scale-95', 'opacity-0');
+            }, 10); // 10ms delay to allow CSS to catch up
+        }
+        
+        // --- MODAL CLOSE LOGIC ---
+        function closeModal() {
+            // Start fade-out animation
+            modal.classList.remove('opacity-100');
+            modalContent.classList.remove('scale-100', 'opacity-1In');
+            modalContent.classList.add('scale-95', 'opacity-0');
+            
+            // Hide modal after animation finishes
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 300); // Must match transition duration
+        }
+
+        modalCloseButton.addEventListener('click', closeModal);
+        modal.addEventListener('click', (e) => {
+            // Close if backdrop (the modal itself) is clicked
+            if (e.target === modal) {
+                closeModal();
+            }
+        });
+
+
+        // --- INITIALIZATION ---
+        // This code will run once the HTML document is fully loaded and parsed.
+        document.addEventListener('DOMContentLoaded', () => {
+            const container = document.getElementById('categories-container');
+            const cardListContainer = document.getElementById('card-list-container'); // Get the top container
+            const cardList = document.getElementById('card-list');
+
+            if (!container || !cardList) {
+                console.error("Initialization failed: Missing critical container elements.");
+            } else {
+                // 1. Render Categories (Drop Zones)
+                categories.forEach(cat => {
+                    const box = document.createElement('div');
+                    box.id = `box-${cat.id}`;
+                    box.className = 'drop-zone bg-white p-3 rounded-lg border-2 border-indigo-200 shadow-md flex flex-col space-y-2';
+                    
+                    // Parse the sound string to color the IPA part
+                    // UPDATED: Look for a space before the slash to correctly parse "ER/IR/UR /ɜːr/"
+                    const firstSlashIndex = cat.sound.indexOf(' /');
+                    let soundHTML;
+                    if (firstSlashIndex !== -1) {
+                        const mainText = cat.sound.substring(0, firstSlashIndex); 
+                        const ipaText = cat.sound.substring(firstSlashIndex);
+                        // Wrap the IPA text in a span with gray color and slightly less bold font
+                        soundHTML = `${mainText}<span class="text-gray-500 font-medium">${ipaText}</span>`;
+                    } else {
+                        soundHTML = cat.sound; // Fallback if no '/' is found
+                    }
+
+                    box.innerHTML = `
+                        <h3 class="font-bold text-sm sm:text-lg text-indigo-700">${soundHTML}</h3>
+                        <p class="text-xs sm:text-sm text-indigo-500 mb-2">Key: ${cat.rep}</p>
+                        <div id="words-${cat.id}" class="words-container flex flex-wrap gap-2 pt-2 border-t border-indigo-100" data-category-id="${cat.id}"></div>
+                    `;
+                    container.appendChild(box);
+
+                    // ATTACH DRAG/DROP LISTENERS TO THE ENTIRE DROP-ZONE BOX
+                    box.addEventListener('dragover', handleDragOver);
+                    box.addEventListener('dragleave', handleDragLeave);
+                    box.addEventListener('drop', handleDrop);
+                });
+
+                // 1b. ATTACH DRAG/DROP LISTENERS TO THE TOP "WORDS TO SORT" BOX
+                cardListContainer.addEventListener('dragover', handleDragOver);
+                cardListContainer.addEventListener('dragleave', handleDragLeave);
+                cardListContainer.addEventListener('drop', handleDrop);
+
+                // 2. Render Draggable Cards
+                allWords.forEach(word => {
+                    const card = createCard(word);
+                    cardList.appendChild(card);
+                });
+
+                // Set up Check Button
+                document.getElementById('check-button').addEventListener('click', checkAnswers);
+                
+                // ADDED: Set up Bottom Check Button
+                document.getElementById('check-button-bottom').addEventListener('click', checkAnswers);
+            }
+        });
+
+    </script>
+</body>
+</html>
+
